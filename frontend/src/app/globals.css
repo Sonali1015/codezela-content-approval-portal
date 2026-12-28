@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+:root {
+  --bg-shell: #0F0B14;
+  --bg-shell-glow: #2E0B47;
+  --bg-canvas: #FFFFFF;
+  --bg-surface-subtle: #F7F7F9;
+  --bg-card-dark: #14151A;
+  --bg-tint-magenta: #FBF2FF;
+  --accent-primary: #D900FF;
+  --accent-primary-hover: #BF00E0;
+  --accent-text: #B800DB;
+  --text-primary: #111827;
+  --text-secondary: #6B7280;
+  --text-muted: #9CA3AF;
+  --border-light: #E5E7EB;
+}
+
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+body {
+  background: var(--bg-shell);
+  color: var(--text-primary);
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.portal-shell-bg {
+  background: radial-gradient(circle at 18% 0%, #3C096C 0%, #1C082E 36%, #0F0B14 78%);
+}
+
+.portal-auth-bg {
+  background: radial-gradient(circle at 42% 18%, #520088 0%, #24073E 42%, #0D0B14 85%);
+}
