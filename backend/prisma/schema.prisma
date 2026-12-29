@@ -1,0 +1,180 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum ContentStatus {
+  DRAFT
+  AWAITING_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+}
+
+enum SocialChannel {
+  INSTAGRAM
+  FACEBOOK
+  LINKEDIN
+}
+
+enum ContentType {
+  SINGLE_IMAGE
+  CAROUSEL
+  ARTICLE_POST
+  VIDEO
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+}
+
+enum AuthorType {
+  TEAM
+  CLIENT
+}
+
+enum DecisionType {
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+model TeamUser {
+  id           String           @id @default(cuid())
+  name         String
+  initials     String
+  email        String           @unique
+  passwordHash String
+  role         String           @default("Admin")
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  versions     ContentVersion[]
+}
+
+model Client {
+  id           String     @id @default(cuid())
+  name         String
+  industry     String
+  contactName  String
+  contactEmail String
+  handle       String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  campaigns    Campaign[]
+}
+
+model Campaign {
+  id             String               @id @default(cuid())
+  clientId       String
+  client         Client               @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  name           String
+  month          Int
+  year           Int
+  dateRangeLabel String
+  reviewDueDate  String
+  managerName    String
+  status         CampaignStatus       @default(ACTIVE)
+  bannerUrl      String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  reviewLinks    CampaignReviewLink[]
+  contentItems   ContentItem[]
+
+  @@index([clientId])
+  @@index([year, month])
+}
+
+model CampaignReviewLink {
+  id         String    @id @default(cuid())
+  campaignId String
+  campaign   Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  isRevoked  Boolean   @default(false)
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+
+  @@index([campaignId])
+}
+
+model ContentItem {
+  id                   String           @id @default(cuid())
+  campaignId           String
+  campaign             Campaign         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  title                String
+  channel              SocialChannel
+  contentType          ContentType
+  plannedPublicationAt DateTime
+  currentVersionNumber Int              @default(1)
+  currentStatus        ContentStatus    @default(DRAFT)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  versions             ContentVersion[]
+
+  @@index([campaignId])
+  @@index([currentStatus])
+}
+
+model ContentVersion {
+  id                   String            @id @default(cuid())
+  contentItemId        String
+  contentItem          ContentItem       @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  versionNumber        Int
+  captionText          String
+  hashtags             String            @default("")
+  createdByTeamUserId  String
+  createdByTeamUser    TeamUser          @relation(fields: [createdByTeamUserId], references: [id], onDelete: Restrict)
+  submittedForReviewAt DateTime?
+  createdAt            DateTime          @default(now())
+  assets               ContentAsset[]
+  comments             ReviewComment[]
+  decision             ApprovalDecision?
+
+  @@unique([contentItemId, versionNumber])
+  @@index([contentItemId])
+}
+
+model ContentAsset {
+  id               String         @id @default(cuid())
+  contentVersionId String
+  contentVersion   ContentVersion @relation(fields: [contentVersionId], references: [id], onDelete: Cascade)
+  storageKey       String
+  fileName         String
+  mimeType         String
+  fileSizeBytes    Int?
+  fileSizeLabel    String
+  url              String
+  slideOrder       Int?
+  slideLabel       String?
+  createdAt        DateTime       @default(now())
+
+  @@index([contentVersionId])
+}
+
+model ReviewComment {
+  id               String         @id @default(cuid())
+  contentVersionId String
+  contentVersion   ContentVersion @relation(fields: [contentVersionId], references: [id], onDelete: Cascade)
+  reviewerName     String
+  authorType       AuthorType     @default(CLIENT)
+  commentText      String
+  slideOrder       Int?
+  createdAt        DateTime       @default(now())
+
+  @@index([contentVersionId])
+}
+
+model ApprovalDecision {
+  id               String         @id @default(cuid())
+  contentVersionId String         @unique
+  contentVersion   ContentVersion @relation(fields: [contentVersionId], references: [id], onDelete: Cascade)
+  reviewerName     String
+  decision         DecisionType
+  comment          String?
+  createdAt        DateTime       @default(now())
+}

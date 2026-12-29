@@ -21,6 +21,13 @@ import {
   INITIAL_TEAM_USER,
 } from "@/lib/mock-data";
 import { ARTWORK } from "@/lib/artwork";
+import { apiRequest } from "@/lib/api";
+import {
+  mapApiCampaign,
+  mapApiContentItem,
+  toApiChannel,
+  toApiContentType,
+} from "@/lib/mappers";
 
 interface PortalState {
   isAdminSignedIn: boolean;
@@ -47,8 +54,8 @@ interface NewContentInput {
 }
 
 interface PortalContextValue extends PortalState {
-  signInAdmin: (email: string) => void;
-  signOutAdmin: () => void;
+  signInAdmin: (email: string, password?: string) => Promise<void>;
+  signOutAdmin: () => Promise<void>;
   addClient: (input: Omit<Client, "id" | "createdAt">) => Client;
   addCampaign: (
     input: Omit<Campaign, "id" | "bannerUrl" | "managerName" | "status">
@@ -107,17 +114,46 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PortalState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
 
+  const syncAdminFromBackend = async () => {
+    try {
+      const me = await apiRequest<{ user: TeamUser }>("/api/admin/auth/me");
+      const [clientsRes, campaignsRes, contentRes] = await Promise.all([
+        apiRequest<{ clients: Client[] }>("/api/admin/clients"),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        apiRequest<{ campaigns: any[] }>("/api/admin/campaigns"),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        apiRequest<{ items: any[] }>("/api/admin/content"),
+      ]);
+
+      const mappedCampaigns = campaignsRes.campaigns.map(mapApiCampaign);
+      const mappedItems = contentRes.items.map(mapApiContentItem);
+
+      setState((prev) => ({
+        ...prev,
+        isAdminSignedIn: true,
+        teamUser: me.user,
+        clients: clientsRes.clients,
+        campaigns: mappedCampaigns,
+        contentItems: mappedItems,
+      }));
+    } catch {
+      // Backend not running or not authenticated yet — keep local state
+    }
+  };
+
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PortalState;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setState(parsed);
       }
     } catch {
       // ignore storage errors
     }
     setHydrated(true);
+    void syncAdminFromBackend();
   }, []);
 
   useEffect(() => {
@@ -129,7 +165,21 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated]);
 
-  const signInAdmin = (email: string) => {
+  const signInAdmin = async (email: string, password?: string) => {
+    if (password) {
+      const res = await apiRequest<{ user: TeamUser }>("/api/admin/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password, keepSignedIn: true }),
+      });
+      setState((prev) => ({
+        ...prev,
+        isAdminSignedIn: true,
+        teamUser: res.user,
+      }));
+      await syncAdminFromBackend();
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
       isAdminSignedIn: true,
@@ -137,26 +187,48 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  const signOutAdmin = () => {
+  const signOutAdmin = async () => {
+    try {
+      await apiRequest("/api/admin/auth/logout", { method: "POST" });
+    } catch {
+      // ignore if offline
+    }
     setState((prev) => ({ ...prev, isAdminSignedIn: false }));
   };
 
   const addClient = (input: Omit<Client, "id" | "createdAt">): Client => {
+    const tempId = `client-${Date.now()}`;
     const newClient: Client = {
       ...input,
-      id: `client-${Date.now()}`,
+      id: tempId,
       createdAt: new Date().toISOString(),
     };
     setState((prev) => ({ ...prev, clients: [...prev.clients, newClient] }));
+
+    void apiRequest<{ client: Client }>("/api/admin/clients", {
+      method: "POST",
+      body: JSON.stringify(input),
+    })
+      .then(({ client }) => {
+        setState((prev) => ({
+          ...prev,
+          clients: prev.clients.map((c) => (c.id === tempId ? client : c)),
+        }));
+      })
+      .catch(() => {
+        // keep optimistic local entry if offline
+      });
+
     return newClient;
   };
 
   const addCampaign = (
     input: Omit<Campaign, "id" | "bannerUrl" | "managerName" | "status">
   ): Campaign => {
+    const tempId = `camp-${Date.now()}`;
     const newCampaign: Campaign = {
       ...input,
-      id: `camp-${Date.now()}`,
+      id: tempId,
       bannerUrl: ARTWORK.campaignBanner,
       managerName: state.teamUser.name,
       status: "Active",
@@ -165,6 +237,30 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       campaigns: [newCampaign, ...prev.campaigns],
     }));
+
+    void apiRequest<{ campaign: unknown }>("/api/admin/campaigns", {
+      method: "POST",
+      body: JSON.stringify({
+        clientId: input.clientId,
+        name: input.name,
+        month: input.month,
+        year: input.year,
+        dateRangeLabel: input.dateRangeLabel,
+        reviewDueDate: input.reviewDueDate,
+        bannerUrl: ARTWORK.campaignBanner,
+      }),
+    })
+      .then(({ campaign }) => {
+        const mapped = mapApiCampaign(campaign);
+        setState((prev) => ({
+          ...prev,
+          campaigns: prev.campaigns.map((c) => (c.id === tempId ? mapped : c)),
+        }));
+      })
+      .catch(() => {
+        // keep optimistic local entry if offline
+      });
+
     return newCampaign;
   };
 
@@ -266,6 +362,42 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       contentItems: [newItem, ...prev.contentItems],
     }));
+
+    void apiRequest<{ item: unknown }>("/api/admin/content", {
+      method: "POST",
+      body: JSON.stringify({
+        campaignId: input.campaignId,
+        title: input.title,
+        channel: toApiChannel(input.channel),
+        contentType: toApiContentType(input.contentType),
+        plannedPublicationAt: new Date(input.plannedPublicationAt).toISOString(),
+        captionText: input.captionText,
+        hashtags: input.hashtags,
+        submitForReview: input.status === "Awaiting review",
+        assets: version.assets.map((a) => ({
+          storageKey: `portal/${a.fileName}`,
+          fileName: a.fileName,
+          mimeType: a.mimeType,
+          fileSizeLabel: a.fileSizeLabel,
+          url: a.url,
+          slideOrder: a.slideOrder,
+          slideLabel: a.slideLabel,
+        })),
+      }),
+    })
+      .then(({ item }) => {
+        const mapped = mapApiContentItem(item);
+        setState((prev) => ({
+          ...prev,
+          contentItems: prev.contentItems.map((ci) =>
+            ci.id === itemId ? mapped : ci
+          ),
+        }));
+      })
+      .catch(() => {
+        // keep optimistic local entry if offline
+      });
+
     return newItem;
   };
 
@@ -307,6 +439,26 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         };
       }),
     }));
+
+    void apiRequest(`/api/admin/content/${itemId}/versions`, {
+      method: "POST",
+      body: JSON.stringify({
+        captionText: payload.captionText,
+        hashtags: payload.hashtags,
+        submitForReview: payload.sendForReview,
+        assets: payload.assets.map((a) => ({
+          storageKey: `portal/${a.fileName}`,
+          fileName: a.fileName,
+          mimeType: a.mimeType,
+          fileSizeLabel: a.fileSizeLabel,
+          url: a.url,
+          slideOrder: a.slideOrder,
+          slideLabel: a.slideLabel,
+        })),
+      }),
+    }).catch(() => {
+      // keep optimistic local entry if offline
+    });
   };
 
   const submitDraftForReview = (itemId: string) => {
@@ -326,6 +478,12 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         };
       }),
     }));
+
+    void apiRequest(`/api/admin/content/${itemId}/submit-for-review`, {
+      method: "POST",
+    }).catch(() => {
+      // keep optimistic local entry if offline
+    });
   };
 
   const setReviewerName = (token: string, name: string) => {

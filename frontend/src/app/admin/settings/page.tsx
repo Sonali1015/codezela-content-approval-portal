@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LogOut, RotateCcw } from "lucide-react";
+import { ExternalLink, LogOut, RotateCcw, ShieldOff } from "lucide-react";
 import { AdminShell } from "@/components/shells/AdminShell";
 import { usePortal } from "@/context/PortalContext";
 
@@ -82,6 +83,34 @@ export default function AdminSettingsPage() {
             <RotateCcw className="h-3.5 w-3.5" />
             {resetDone ? "Demo Data Reset!" : "Reset Demo Data"}
           </button>
+        </div>
+
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 space-y-4">
+          <div>
+            <h2 className="text-sm font-bold text-[#111827]">
+              Demo Preview Links
+            </h2>
+            <p className="mt-0.5 text-xs text-[#6B7280]">
+              Quickly test the external client review portal and revoked link
+              states.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/review/baurs-jan-2027"
+              className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] px-4 py-2 text-xs font-semibold text-[#111827] hover:bg-[#F7F7F9] transition"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-[#D900FF]" />
+              Client Review Link (Baurs Travels)
+            </Link>
+            <Link
+              href="/review/revoked-demo"
+              className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] px-4 py-2 text-xs font-semibold text-[#4B5563] hover:bg-[#F7F7F9] transition"
+            >
+              <ShieldOff className="h-3.5 w-3.5 text-[#DC2626]" />
+              Revoked Link State
+            </Link>
+          </div>
         </div>
 
         <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 flex items-center justify-between">

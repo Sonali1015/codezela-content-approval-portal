@@ -1,9 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Menu, Search, Settings, X } from "lucide-react";
+import {
+  Bell,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
 import { CodezelaLogo } from "./CodezelaLogo";
 
 export interface NavItem {
@@ -25,6 +33,26 @@ interface PortalShellProps {
   children: React.ReactNode;
 }
 
+const SIDEBAR_STORAGE_KEY = "portal-sidebar-collapsed";
+const SIDEBAR_EVENT = "portal-sidebar-change";
+
+function subscribeSidebar(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(SIDEBAR_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(SIDEBAR_EVENT, callback);
+  };
+}
+
+function getSidebarSnapshot() {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function PortalShell({
   navItems,
   settingsHref,
@@ -38,6 +66,20 @@ export function PortalShell({
 }: PortalShellProps) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const sidebarCollapsed = useSyncExternalStore(
+    subscribeSidebar,
+    getSidebarSnapshot,
+    () => false
+  );
+
+  const toggleSidebar = () => {
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, String(!sidebarCollapsed));
+      window.dispatchEvent(new Event(SIDEBAR_EVENT));
+    } catch {
+      // ignore storage access errors
+    }
+  };
 
   const isNavActive = (item: NavItem) => {
     if (item.matchPrefix) {
@@ -46,26 +88,60 @@ export function PortalShell({
     return pathname === item.href;
   };
 
-  const renderSidebarContent = () => (
-    <div className="flex h-full flex-col justify-between px-4 py-6">
-      <div>
-        <div className="px-2">
-          <CodezelaLogo />
+  const renderSidebarContent = (collapsed = false, showDesktopToggle = true) => (
+    <div
+      className={`flex h-full flex-col justify-between py-6 ${
+        collapsed ? "px-2.5 items-center" : "px-4"
+      }`}
+    >
+      <div className={collapsed ? "w-full flex flex-col items-center" : ""}>
+        <div
+          className={
+            collapsed
+              ? "flex flex-col items-center gap-3"
+              : "flex items-center justify-between gap-2 px-1"
+          }
+        >
+          <CodezelaLogo iconOnly={collapsed} size="md" />
+          {showDesktopToggle && (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="hidden lg:inline-flex shrink-0 rounded-lg p-1.5 text-[#E5D9F2] hover:bg-white/15 hover:text-white transition"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4.5 w-4.5" />
+              ) : (
+                <PanelLeftClose className="h-4.5 w-4.5" />
+              )}
+            </button>
+          )}
         </div>
 
-        <p className="mt-8 px-3 text-[11px] font-medium uppercase tracking-wider text-[#B8A6CC]">
-          Main menu
-        </p>
+        {!collapsed && (
+          <p className="mt-8 px-3 text-[11px] font-medium uppercase tracking-wider text-[#B8A6CC]">
+            Main menu
+          </p>
+        )}
 
-        <nav className="mt-3 space-y-1.5" aria-label="Main navigation">
+        <nav
+          className={`${collapsed ? "mt-8 w-full" : "mt-3"} space-y-1.5`}
+          aria-label="Main navigation"
+        >
           {navItems.map((item) => {
             const active = isNavActive(item);
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                title={collapsed ? item.label : undefined}
+                aria-label={item.label}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                className={`flex items-center rounded-xl py-2.5 text-sm font-medium transition ${
+                  collapsed ? "justify-center px-2.5" : "gap-3 px-3.5"
+                } ${
                   active
                     ? "bg-white text-[#111827] shadow-sm font-semibold"
                     : "text-[#E5D9F2] hover:bg-white/10 hover:text-white"
@@ -74,25 +150,33 @@ export function PortalShell({
                 <span className={active ? "text-[#111827]" : "text-[#D1C4DF]"}>
                   {item.icon}
                 </span>
-                <span>{item.label}</span>
+                {!collapsed && <span>{item.label}</span>}
               </Link>
             );
           })}
         </nav>
       </div>
 
-      <div className="pt-4 border-t border-white/10">
+      <div
+        className={`pt-4 border-t border-white/10 ${
+          collapsed ? "w-full flex justify-center" : ""
+        }`}
+      >
         <Link
           href={settingsHref}
+          title={collapsed ? "Settings" : undefined}
+          aria-label="Settings"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+          className={`flex items-center rounded-xl py-2.5 text-sm font-medium transition ${
+            collapsed ? "justify-center px-2.5 w-full" : "gap-3 px-3.5"
+          } ${
             pathname === settingsHref
               ? "bg-white text-[#111827] shadow-sm font-semibold"
               : "text-[#E5D9F2] hover:bg-white/10 hover:text-white"
           }`}
         >
           <Settings className="h-4 w-4" />
-          <span>Settings</span>
+          {!collapsed && <span>Settings</span>}
         </Link>
       </div>
     </div>
@@ -101,8 +185,12 @@ export function PortalShell({
   return (
     <div className="portal-shell-bg min-h-screen w-full p-2 sm:p-3 lg:p-4 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-[232px] lg:shrink-0 lg:flex-col">
-        {renderSidebarContent()}
+      <aside
+        className={`hidden lg:flex lg:shrink-0 lg:flex-col transition-all duration-200 ${
+          sidebarCollapsed ? "lg:w-[76px]" : "lg:w-[232px]"
+        }`}
+      >
+        {renderSidebarContent(sidebarCollapsed)}
       </aside>
 
       {/* Mobile Drawer */}
@@ -125,7 +213,7 @@ export function PortalShell({
             >
               <X className="h-5 w-5" />
             </button>
-            {renderSidebarContent()}
+            {renderSidebarContent(false, false)}
           </aside>
         </div>
       )}
