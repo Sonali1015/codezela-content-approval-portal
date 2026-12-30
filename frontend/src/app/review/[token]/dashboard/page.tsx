@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AlertCircle, Calendar, FileEdit, Layers } from "lucide-react";
@@ -13,15 +13,22 @@ import { usePortal } from "@/context/PortalContext";
 
 function ClientDashboardInner() {
   const params = useParams<{ token: string }>();
-  const { reviewLinks, campaigns, contentItems } = usePortal();
+  const { reviewLinks, campaigns, contentItems, loadReviewWorkspace } =
+    usePortal();
   const [searchQuery, setSearchQuery] = useState("");
 
-  const link = reviewLinks.find((l) => l.token === params.token);
-  if (!link) return <RevokedLinkState reason="invalid" />;
-  if (link.isRevoked) return <RevokedLinkState reason="revoked" />;
+  useEffect(() => {
+    if (params.token) {
+      void loadReviewWorkspace(params.token);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.token]);
 
-  const campaign = campaigns.find((c) => c.id === link.campaignId);
+  const link = reviewLinks.find((l) => l.token === params.token);
+  const campaign = campaigns.find((c) => c.id === link?.campaignId);
+
   const campaignItems = useMemo(() => {
+    if (!link) return [];
     const items = contentItems.filter(
       (i) => i.campaignId === link.campaignId && i.currentStatus !== "Draft"
     );
@@ -32,7 +39,10 @@ function ClientDashboardInner() {
         i.title.toLowerCase().includes(q) ||
         i.channel.toLowerCase().includes(q)
     );
-  }, [contentItems, link.campaignId, searchQuery]);
+  }, [contentItems, link, searchQuery]);
+
+  if (!link) return <RevokedLinkState reason="invalid" />;
+  if (link.isRevoked) return <RevokedLinkState reason="revoked" />;
 
   const pendingCount = campaignItems.filter(
     (i) => i.currentStatus === "Awaiting review"
