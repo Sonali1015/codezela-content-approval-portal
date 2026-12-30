@@ -11,6 +11,8 @@ import { clientsRouter } from "./modules/clients/clients.routes";
 import { campaignsRouter } from "./modules/campaigns/campaigns.routes";
 import { contentRouter } from "./modules/content/content.routes";
 import { reportsRouter } from "./modules/reports/reports.routes";
+import { reviewRouter } from "./modules/review/review.routes";
+import { uploadsRouter } from "./modules/uploads/uploads.routes";
 
 export const app = express();
 
@@ -26,7 +28,11 @@ if (env.NODE_ENV === "development") {
   }
 }
 
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  })
+);
 app.use(
   cors({
     origin: allowedOrigins,
@@ -53,12 +59,23 @@ app.get("/health", (_req, res) => {
   });
 });
 
+const reviewLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Admin API routes
 app.use("/api/admin/auth", authRouter);
 app.use("/api/admin/clients", clientsRouter);
 app.use("/api/admin/campaigns", campaignsRouter);
 app.use("/api/admin/content", contentRouter);
 app.use("/api/admin/reports", reportsRouter);
+app.use("/api/admin/uploads", uploadsRouter);
+
+// Public token-gated Client Review API routes
+app.use("/api/review", reviewLimiter, reviewRouter);
 
 app.use((_req, res) => {
   res.status(404).json({

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { CalendarDays, HelpCircle, LayoutGrid } from "lucide-react";
 import { PortalShell, NavItem } from "@/components/ui/PortalShell";
 import { usePortal } from "@/context/PortalContext";
@@ -18,7 +18,14 @@ export function ClientShell({
   onSearchChange,
   children,
 }: ClientShellProps) {
-  const { reviewerNamesByToken } = usePortal();
+  const { reviewerNamesByToken, loadReviewWorkspace } = usePortal();
+
+  useEffect(() => {
+    if (token) {
+      void loadReviewWorkspace(token);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
   const reviewerName = reviewerNamesByToken[token] || "Client Reviewer";
   const initials = reviewerName
     .split(" ")

@@ -8,6 +8,17 @@ const server = app.listen(env.PORT, () => {
   );
 });
 
+server.on("error", async (err: NodeJS.ErrnoException) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(
+      `Port ${env.PORT} is already in use. Stop the existing process or change PORT in backend/.env.`
+    );
+    await prisma.$disconnect();
+    process.exit(1);
+  }
+  throw err;
+});
+
 async function shutdown(signal: string) {
   console.log(`\n${signal} received. Closing server and database connections...`);
   server.close(async () => {

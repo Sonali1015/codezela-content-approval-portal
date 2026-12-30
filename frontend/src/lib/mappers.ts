@@ -5,6 +5,7 @@ import {
   ContentType,
   SocialChannel,
 } from "@/types/portal";
+import { getApiBaseUrl } from "./api";
 
 const STATUS_FROM_API: Record<string, ContentStatus> = {
   DRAFT: "Draft",
@@ -107,10 +108,14 @@ export function mapApiContentItem(raw: any): ContentItem {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       assets: (v.assets || []).map((a: any) => ({
         id: a.id,
+        storageKey: a.storageKey ?? undefined,
         fileName: a.fileName,
         mimeType: a.mimeType,
         fileSizeLabel: a.fileSizeLabel,
-        url: a.url,
+        url:
+          typeof a.url === "string" && a.url.startsWith("/api/")
+            ? `${getApiBaseUrl()}${a.url}`
+            : a.url,
         slideOrder: a.slideOrder ?? undefined,
         slideLabel: a.slideLabel ?? undefined,
       })),

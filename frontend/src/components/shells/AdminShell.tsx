@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   Calendar,
   FileText,
@@ -51,7 +52,24 @@ export function AdminShell({
   onSearchChange,
   children,
 }: AdminShellProps) {
-  const { teamUser } = usePortal();
+  const router = useRouter();
+  const { teamUser, isAdminSignedIn, authChecked } = usePortal();
+
+  useEffect(() => {
+    if (authChecked && !isAdminSignedIn) {
+      router.replace("/admin/login");
+    }
+  }, [authChecked, isAdminSignedIn, router]);
+
+  if (!authChecked || !isAdminSignedIn) {
+    return (
+      <div className="portal-shell-bg min-h-screen w-full flex items-center justify-center p-6">
+        <div className="rounded-2xl bg-white/10 px-6 py-4 text-sm font-medium text-white backdrop-blur">
+          Verifying admin session...
+        </div>
+      </div>
+    );
+  }
 
   return (
     <PortalShell

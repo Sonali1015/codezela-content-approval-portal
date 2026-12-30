@@ -5,6 +5,7 @@ import { Download } from "lucide-react";
 import { AdminShell } from "@/components/shells/AdminShell";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { usePortal } from "@/context/PortalContext";
+import { getApiBaseUrl } from "@/lib/api";
 
 export default function AdminReportsPage() {
   const { clients, campaigns, contentItems } = usePortal();
@@ -48,7 +49,31 @@ export default function AdminReportsPage() {
       });
   }, [clients, campaigns, contentItems, selectedClientId, searchQuery]);
 
-  const handleDownloadCsv = () => {
+  const handleDownloadCsv = async () => {
+    try {
+      const params = new URLSearchParams();
+      if (selectedClientId !== "all") {
+        params.set("clientId", selectedClientId);
+      }
+      const qs = params.toString();
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/admin/reports/export.csv${qs ? `?${qs}` : ""}`,
+        { credentials: "include" }
+      );
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "codezela-approval-report.csv";
+        a.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
+    } catch {
+      // fall back to local CSV generation if backend is unreachable
+    }
+
     const headers = [
       "Client",
       "Campaign",

@@ -64,9 +64,14 @@ reportsRouter.get("/export.csv", async (req, res, next) => {
       typeof req.query.campaignId === "string"
         ? req.query.campaignId
         : undefined;
+    const clientId =
+      typeof req.query.clientId === "string" ? req.query.clientId : undefined;
 
     const items = await prisma.contentItem.findMany({
-      where: campaignId ? { campaignId } : undefined,
+      where: {
+        ...(campaignId ? { campaignId } : {}),
+        ...(clientId ? { campaign: { clientId } } : {}),
+      },
       include: {
         campaign: { include: { client: true } },
         versions: {

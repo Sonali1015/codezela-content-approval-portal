@@ -51,6 +51,7 @@ export interface Campaign {
 
 export interface ContentAsset {
   id: string;
+  storageKey?: string;
   fileName: string;
   mimeType: string;
   fileSizeLabel: string;

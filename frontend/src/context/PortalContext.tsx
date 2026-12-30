@@ -21,7 +21,7 @@ import {
   INITIAL_TEAM_USER,
 } from "@/lib/mock-data";
 import { ARTWORK } from "@/lib/artwork";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, ApiError } from "@/lib/api";
 import {
   mapApiCampaign,
   mapApiContentItem,
@@ -54,8 +54,10 @@ interface NewContentInput {
 }
 
 interface PortalContextValue extends PortalState {
+  authChecked: boolean;
   signInAdmin: (email: string, password?: string) => Promise<void>;
   signOutAdmin: () => Promise<void>;
+  loadReviewWorkspace: (token: string) => Promise<void>;
   addClient: (input: Omit<Client, "id" | "createdAt">) => Client;
   addCampaign: (
     input: Omit<Campaign, "id" | "bannerUrl" | "managerName" | "status">
@@ -63,7 +65,7 @@ interface PortalContextValue extends PortalState {
   createOrGetReviewLink: (campaignId: string) => CampaignReviewLink;
   revokeReviewLink: (linkId: string) => void;
   regenerateReviewLink: (campaignId: string) => CampaignReviewLink;
-  createContentItem: (input: NewContentInput) => ContentItem;
+  createContentItem: (input: NewContentInput) => Promise<ContentItem>;
   createNewVersion: (
     itemId: string,
     payload: {
@@ -81,7 +83,8 @@ interface PortalContextValue extends PortalState {
     authorName: string,
     authorType: "client" | "team",
     commentText: string,
-    slideOrder?: number
+    slideOrder?: number,
+    reviewToken?: string
   ) => void;
   submitClientDecision: (
     token: string,
@@ -97,7 +100,7 @@ interface PortalContextValue extends PortalState {
 const STORAGE_KEY = "codezela_portal_state_v1";
 
 const DEFAULT_STATE: PortalState = {
-  isAdminSignedIn: true,
+  isAdminSignedIn: false,
   teamUser: INITIAL_TEAM_USER,
   clients: INITIAL_CLIENTS,
   campaigns: INITIAL_CAMPAIGNS,
@@ -113,6 +116,7 @@ const PortalContext = createContext<PortalContextValue | undefined>(undefined);
 export function PortalProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PortalState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
 
   const syncAdminFromBackend = async () => {
     try {
@@ -137,7 +141,9 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         contentItems: mappedItems,
       }));
     } catch {
-      // Backend not running or not authenticated yet — keep local state
+      setState((prev) => ({ ...prev, isAdminSignedIn: false }));
+    } finally {
+      setAuthChecked(true);
     }
   };
 
@@ -270,8 +276,9 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     );
     if (existing) return existing;
 
+    const tempId = `link-${Date.now()}`;
     const newLink: CampaignReviewLink = {
-      id: `link-${Date.now()}`,
+      id: tempId,
       campaignId,
       token: `rev-${Math.random().toString(36).slice(2, 10)}`,
       isRevoked: false,
@@ -281,10 +288,39 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       reviewLinks: [...prev.reviewLinks, newLink],
     }));
+
+    void apiRequest<{
+      reviewLink: { id: string; campaignId: string; isRevoked: boolean; createdAt: string };
+      rawToken: string;
+    }>(`/api/admin/campaigns/${campaignId}/review-links`, {
+      method: "POST",
+      body: JSON.stringify({ revokePrevious: false }),
+    })
+      .then(({ reviewLink, rawToken }) => {
+        setState((prev) => ({
+          ...prev,
+          reviewLinks: prev.reviewLinks.map((l) =>
+            l.id === tempId
+              ? {
+                  id: reviewLink.id,
+                  campaignId: reviewLink.campaignId,
+                  token: rawToken,
+                  isRevoked: reviewLink.isRevoked,
+                  createdAt: reviewLink.createdAt,
+                }
+              : l
+          ),
+        }));
+      })
+      .catch(() => {
+        // keep optimistic local entry if offline
+      });
+
     return newLink;
   };
 
   const revokeReviewLink = (linkId: string) => {
+    const targetLink = state.reviewLinks.find((l) => l.id === linkId);
     setState((prev) => ({
       ...prev,
       reviewLinks: prev.reviewLinks.map((l) =>
@@ -293,11 +329,21 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
           : l
       ),
     }));
+
+    if (targetLink) {
+      void apiRequest(
+        `/api/admin/campaigns/${targetLink.campaignId}/review-links/${linkId}/revoke`,
+        { method: "POST" }
+      ).catch(() => {
+        // keep optimistic local entry if offline
+      });
+    }
   };
 
   const regenerateReviewLink = (campaignId: string): CampaignReviewLink => {
+    const tempId = `link-${Date.now()}`;
     const newLink: CampaignReviewLink = {
-      id: `link-${Date.now()}`,
+      id: tempId,
       campaignId,
       token: `rev-${Math.random().toString(36).slice(2, 10)}`,
       isRevoked: false,
@@ -314,56 +360,41 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         newLink,
       ],
     }));
+
+    void apiRequest<{
+      reviewLink: { id: string; campaignId: string; isRevoked: boolean; createdAt: string };
+      rawToken: string;
+    }>(`/api/admin/campaigns/${campaignId}/review-links`, {
+      method: "POST",
+      body: JSON.stringify({ revokePrevious: true }),
+    })
+      .then(({ reviewLink, rawToken }) => {
+        setState((prev) => ({
+          ...prev,
+          reviewLinks: prev.reviewLinks.map((l) =>
+            l.id === tempId
+              ? {
+                  id: reviewLink.id,
+                  campaignId: reviewLink.campaignId,
+                  token: rawToken,
+                  isRevoked: reviewLink.isRevoked,
+                  createdAt: reviewLink.createdAt,
+                }
+              : l
+          ),
+        }));
+      })
+      .catch(() => {
+        // keep optimistic local entry if offline
+      });
+
     return newLink;
   };
 
-  const createContentItem = (input: NewContentInput): ContentItem => {
-    const itemId = `item-${Date.now()}`;
-    const versionId = `ver-${Date.now()}`;
-    const now = new Date().toISOString();
-    const version: ContentVersion = {
-      id: versionId,
-      contentItemId: itemId,
-      versionNumber: 1,
-      captionText: input.captionText,
-      hashtags: input.hashtags,
-      createdByTeamUser: state.teamUser.name,
-      submittedForReviewAt:
-        input.status === "Awaiting review" ? now : undefined,
-      createdAt: now,
-      assets:
-        input.assets.length > 0
-          ? input.assets
-          : [
-              {
-                id: `asset-${Date.now()}`,
-                fileName: "post-artwork-v1.png",
-                mimeType: "image/png",
-                fileSizeLabel: "1.8 MB",
-                url: ARTWORK.georgia,
-              },
-            ],
-      comments: [],
-    };
-    const newItem: ContentItem = {
-      id: itemId,
-      campaignId: input.campaignId,
-      title: input.title,
-      channel: input.channel,
-      contentType: input.contentType,
-      plannedPublicationAt: input.plannedPublicationAt,
-      plannedDateLabel: input.plannedDateLabel,
-      plannedTimeLabel: input.plannedTimeLabel,
-      currentVersionNumber: 1,
-      currentStatus: input.status,
-      versions: [version],
-    };
-    setState((prev) => ({
-      ...prev,
-      contentItems: [newItem, ...prev.contentItems],
-    }));
-
-    void apiRequest<{ item: unknown }>("/api/admin/content", {
+  const createContentItem = async (
+    input: NewContentInput
+  ): Promise<ContentItem> => {
+    const { item } = await apiRequest<{ item: unknown }>("/api/admin/content", {
       method: "POST",
       body: JSON.stringify({
         campaignId: input.campaignId,
@@ -374,8 +405,8 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         captionText: input.captionText,
         hashtags: input.hashtags,
         submitForReview: input.status === "Awaiting review",
-        assets: version.assets.map((a) => ({
-          storageKey: `portal/${a.fileName}`,
+        assets: input.assets.map((a) => ({
+          storageKey: a.storageKey || `portal/${a.fileName}`,
           fileName: a.fileName,
           mimeType: a.mimeType,
           fileSizeLabel: a.fileSizeLabel,
@@ -384,21 +415,14 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
           slideLabel: a.slideLabel,
         })),
       }),
-    })
-      .then(({ item }) => {
-        const mapped = mapApiContentItem(item);
-        setState((prev) => ({
-          ...prev,
-          contentItems: prev.contentItems.map((ci) =>
-            ci.id === itemId ? mapped : ci
-          ),
-        }));
-      })
-      .catch(() => {
-        // keep optimistic local entry if offline
-      });
+    });
 
-    return newItem;
+    const mapped = mapApiContentItem(item);
+    setState((prev) => ({
+      ...prev,
+      contentItems: [mapped, ...prev.contentItems],
+    }));
+    return mapped;
   };
 
   const createNewVersion = (
@@ -447,7 +471,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         hashtags: payload.hashtags,
         submitForReview: payload.sendForReview,
         assets: payload.assets.map((a) => ({
-          storageKey: `portal/${a.fileName}`,
+          storageKey: a.storageKey || `portal/${a.fileName}`,
           fileName: a.fileName,
           mimeType: a.mimeType,
           fileSizeLabel: a.fileSizeLabel,
@@ -502,7 +526,8 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     authorName: string,
     authorType: "client" | "team",
     commentText: string,
-    slideOrder?: number
+    slideOrder?: number,
+    reviewToken?: string
   ) => {
     const trimmed = commentText.trim();
     if (!trimmed) return;
@@ -534,6 +559,109 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         };
       }),
     }));
+
+    if (authorType === "team") {
+      void apiRequest(`/api/admin/content/${itemId}/comments`, {
+        method: "POST",
+        body: JSON.stringify({
+          versionNumber,
+          commentText: trimmed,
+          slideOrder,
+        }),
+      }).catch(() => {
+        // keep optimistic local entry if offline
+      });
+    } else if (authorType === "client" && reviewToken) {
+      void apiRequest(
+        `/api/review/${encodeURIComponent(reviewToken)}/comments`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            itemId,
+            versionNumber,
+            reviewerName: authorName,
+            commentText: trimmed,
+            slideOrder,
+          }),
+        }
+      ).catch(() => {
+        // keep optimistic local entry if offline
+      });
+    }
+  };
+
+  const loadReviewWorkspace = async (token: string) => {
+    try {
+      const data = await apiRequest<{
+        reviewLink: {
+          id: string;
+          campaignId: string;
+          isRevoked: boolean;
+          expiresAt?: string | null;
+          createdAt: string;
+        };
+        client: Client;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        campaign: any;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        contentItems: any[];
+      }>(`/api/review/${encodeURIComponent(token)}`);
+
+      const mappedCampaign = mapApiCampaign(data.campaign);
+      const mappedItems = data.contentItems.map(mapApiContentItem);
+
+      setState((prev) => ({
+        ...prev,
+        clients: [
+          ...prev.clients.filter((c) => c.id !== data.client.id),
+          data.client,
+        ],
+        campaigns: [
+          ...prev.campaigns.filter((c) => c.id !== mappedCampaign.id),
+          mappedCampaign,
+        ],
+        reviewLinks: [
+          ...prev.reviewLinks.filter((l) => l.token !== token),
+          {
+            id: data.reviewLink.id,
+            campaignId: data.reviewLink.campaignId,
+            token,
+            isRevoked: data.reviewLink.isRevoked,
+            expiresAt: data.reviewLink.expiresAt ?? undefined,
+            createdAt: data.reviewLink.createdAt,
+          },
+        ],
+        contentItems: [
+          ...prev.contentItems.filter(
+            (ci) => ci.campaignId !== mappedCampaign.id
+          ),
+          ...mappedItems,
+        ],
+      }));
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.code === "LINK_REVOKED" || err.code === "LINK_EXPIRED") {
+          setState((prev) => ({
+            ...prev,
+            reviewLinks: [
+              ...prev.reviewLinks.filter((l) => l.token !== token),
+              {
+                id: `revoked-${token}`,
+                campaignId: "",
+                token,
+                isRevoked: true,
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          }));
+        } else if (err.code === "LINK_INVALID") {
+          setState((prev) => ({
+            ...prev,
+            reviewLinks: prev.reviewLinks.filter((l) => l.token !== token),
+          }));
+        }
+      }
+    }
   };
 
   const submitClientDecision = (
@@ -616,6 +744,31 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       }),
     }));
 
+    void apiRequest<{ item: unknown }>(
+      `/api/review/${encodeURIComponent(token)}/items/${itemId}/decision`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          versionNumber,
+          reviewerName,
+          decision,
+          comment: comment?.trim(),
+        }),
+      }
+    )
+      .then(({ item: updated }) => {
+        const mapped = mapApiContentItem(updated);
+        setState((prev) => ({
+          ...prev,
+          contentItems: prev.contentItems.map((ci) =>
+            ci.id === itemId ? mapped : ci
+          ),
+        }));
+      })
+      .catch(() => {
+        // keep optimistic local state if offline
+      });
+
     return { ok: true };
   };
 
@@ -628,8 +781,10 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     <PortalContext.Provider
       value={{
         ...state,
+        authChecked,
         signInAdmin,
         signOutAdmin,
+        loadReviewWorkspace,
         addClient,
         addCampaign,
         createOrGetReviewLink,

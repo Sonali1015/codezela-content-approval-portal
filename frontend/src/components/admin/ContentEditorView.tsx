@@ -21,6 +21,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ArtworkLightbox } from "@/components/ui/ArtworkLightbox";
 import { usePortal } from "@/context/PortalContext";
 import { ARTWORK } from "@/lib/artwork";
+import { getApiBaseUrl } from "@/lib/api";
 import {
   ContentAsset,
   ContentItem,
@@ -58,8 +59,8 @@ export function ContentEditorView({
   const [activeTab, setActiveTab] = useState<"details" | "history">("details");
   const [campaignId, setCampaignId] = useState(initialCampaign?.id ?? "");
   const [title, setTitle] = useState(existingItem?.title ?? "");
-  const [channel, setChannel] = useState<SocialChannel>(
-    existingItem?.channel ?? "Instagram"
+  const [channel, setChannel] = useState<SocialChannel | "">(
+    existingItem?.channel ?? ""
   );
   const [contentType, setContentType] = useState<ContentType>(
     existingItem?.contentType ?? "Single Image"
@@ -67,9 +68,9 @@ export function ContentEditorView({
   const [publishDay, setPublishDay] = useState(
     existingItem
       ? String(new Date(existingItem.plannedPublicationAt).getDate()).padStart(
-          2,
-          "0"
-        )
+        2,
+        "0"
+      )
       : "25"
   );
   const [publishTime, setPublishTime] = useState(
@@ -79,18 +80,10 @@ export function ContentEditorView({
     currentVersion?.captionText ?? ""
   );
   const [hashtags, setHashtags] = useState(
-    currentVersion?.hashtags ?? "#BaursTravels #SriLanka"
+    currentVersion?.hashtags ?? ""
   );
   const [assets, setAssets] = useState<ContentAsset[]>(
-    currentVersion?.assets ?? [
-      {
-        id: "preview-default",
-        fileName: "georgia-offer.png",
-        mimeType: "image/png",
-        fileSizeLabel: "2.4 MB",
-        url: ARTWORK.georgia,
-      },
-    ]
+    currentVersion?.assets ?? []
   );
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -100,26 +93,67 @@ export function ContentEditorView({
   const campaign = campaigns.find((c) => c.id === campaignId);
   const client = clients.find((cl) => cl.id === campaign?.clientId);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const newAssets: ContentAsset[] = Array.from(files).map((file, idx) => ({
-      id: `upload-${Date.now()}-${idx}`,
-      fileName: file.name,
-      mimeType: file.type || "image/png",
-      fileSizeLabel: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-      url: URL.createObjectURL(file),
-      slideOrder:
-        contentType === "Carousel" ? assets.length + idx + 1 : undefined,
-      slideLabel: file.name,
-    }));
+    setError("");
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      Array.from(files).forEach((file) => formData.append("files", file));
 
-    if (contentType === "Carousel") {
-      setAssets((prev) => [...prev, ...newAssets]);
-    } else {
-      setAssets([newAssets[0]]);
-      setActiveSlideIndex(0);
+      const res = await fetch(`${getApiBaseUrl()}/api/admin/uploads`, {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+      });
+      const payload = await res.json().catch(() => null);
+
+      if (!res.ok || !payload?.success) {
+        throw new Error(
+          payload?.error?.message || "Failed to upload selected file(s)."
+        );
+      }
+
+      const uploadedAssets: ContentAsset[] = (
+        payload.data.assets as Array<{
+          storageKey: string;
+          fileName: string;
+          mimeType: string;
+          fileSizeLabel: string;
+          url: string;
+        }>
+      ).map((a, idx) => ({
+        id: `upload-${Date.now()}-${idx}`,
+        storageKey: a.storageKey,
+        fileName: a.fileName,
+        mimeType: a.mimeType,
+        fileSizeLabel: a.fileSizeLabel,
+        url: a.url.startsWith("/api/") ? `${getApiBaseUrl()}${a.url}` : a.url,
+        slideOrder:
+          contentType === "Carousel" ? assets.length + idx + 1 : undefined,
+        slideLabel: a.fileName,
+      }));
+
+      if (contentType === "Carousel") {
+        setAssets((prev) => [...prev, ...uploadedAssets]);
+      } else {
+        setAssets([uploadedAssets[0]]);
+        setActiveSlideIndex(0);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Upload failed. Please check file type and size (max 25 MB)."
+      );
+    } finally {
+      setUploading(false);
+      e.target.value = "";
     }
   };
 
@@ -167,9 +201,17 @@ export function ContentEditorView({
     setActiveSlideIndex(0);
   };
 
-  const handleSave = (sendForReview: boolean) => {
+  const handleSave = async (sendForReview: boolean) => {
+    if (!campaignId) {
+      setError("Please select a campaign first.");
+      return;
+    }
     if (!title.trim()) {
       setError("Please enter a clear internal content title.");
+      return;
+    }
+    if (!channel) {
+      setError("Please select a social channel (Instagram, Facebook, or LinkedIn).");
       return;
     }
     if (!captionText.trim()) {
@@ -178,24 +220,46 @@ export function ContentEditorView({
     }
     setError("");
 
-    const dayNum = Math.min(31, Math.max(1, parseInt(publishDay, 10) || 25));
+    const targetYear = campaign?.year ?? 2027;
+    const targetMonth = campaign?.month ?? 1;
+    const maxDay = new Date(targetYear, targetMonth, 0).getDate();
+    const dayNum = Math.min(maxDay, Math.max(1, parseInt(publishDay, 10) || 25));
+    const monthStr = String(targetMonth).padStart(2, "0");
     const dayStr = String(dayNum).padStart(2, "0");
+    const pubDate = new Date(`${targetYear}-${monthStr}-${dayStr}T10:00:00`);
+    const dateLabel = pubDate.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
 
     if (!existingItem) {
-      const created = createContentItem({
-        campaignId,
-        title: title.trim(),
-        channel,
-        contentType,
-        plannedPublicationAt: `2027-01-${dayStr}T10:00:00`,
-        plannedDateLabel: `Jan ${dayStr}, 2027`,
-        plannedTimeLabel: publishTime,
-        captionText: captionText.trim(),
-        hashtags: hashtags.trim(),
-        assets,
-        status: sendForReview ? "Awaiting review" : "Draft",
-      });
-      router.push(`/admin/content/${created.id}`);
+      if (saving) return;
+      setSaving(true);
+      try {
+        const created = await createContentItem({
+          campaignId,
+          title: title.trim(),
+          channel,
+          contentType,
+          plannedPublicationAt: pubDate.toISOString(),
+          plannedDateLabel: dateLabel,
+          plannedTimeLabel: publishTime,
+          captionText: captionText.trim(),
+          hashtags: hashtags.trim(),
+          assets,
+          status: sendForReview ? "Awaiting review" : "Draft",
+        });
+        router.push(`/admin/content/${created.id}`);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to save content item. Please try again."
+        );
+      } finally {
+        setSaving(false);
+      }
       return;
     }
 
@@ -299,22 +363,20 @@ export function ContentEditorView({
             <button
               type="button"
               onClick={() => setActiveTab("details")}
-              className={`pb-3 text-sm font-semibold transition ${
-                activeTab === "details"
-                  ? "border-b-2 border-[#D900FF] text-[#B800DB]"
-                  : "text-[#6B7280] hover:text-[#111827]"
-              }`}
+              className={`pb-3 text-sm font-semibold transition ${activeTab === "details"
+                ? "border-b-2 border-[#D900FF] text-[#B800DB]"
+                : "text-[#6B7280] hover:text-[#111827]"
+                }`}
             >
               Content Details
             </button>
             <button
               type="button"
               onClick={() => setActiveTab("history")}
-              className={`pb-3 text-sm font-semibold transition ${
-                activeTab === "history"
-                  ? "border-b-2 border-[#D900FF] text-[#B800DB]"
-                  : "text-[#6B7280] hover:text-[#111827]"
-              }`}
+              className={`pb-3 text-sm font-semibold transition ${activeTab === "history"
+                ? "border-b-2 border-[#D900FF] text-[#B800DB]"
+                : "text-[#6B7280] hover:text-[#111827]"
+                }`}
             >
               Version History ({existingItem?.versions.length ?? 1})
             </button>
@@ -365,10 +427,11 @@ export function ContentEditorView({
                   <select
                     value={channel}
                     onChange={(e) =>
-                      setChannel(e.target.value as SocialChannel)
+                      setChannel(e.target.value as SocialChannel | "")
                     }
                     className="mt-1.5 w-full rounded-xl border border-[#E5E7EB] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#D900FF]"
                   >
+                    <option value="">Select channel...</option>
                     <option value="Instagram">Instagram</option>
                     <option value="Facebook">Facebook</option>
                     <option value="LinkedIn">LinkedIn</option>
@@ -478,16 +541,16 @@ export function ContentEditorView({
                   </span>
                   <p className="mt-2.5 text-xs font-medium text-[#6B7280]">
                     <span className="font-semibold text-[#D900FF]">
-                      Click to upload
+                      {uploading ? "Uploading privately..." : "Click to upload"}
                     </span>{" "}
                     or drag and drop
                   </p>
                   <p className="mt-0.5 text-[11px] text-[#9CA3AF]">
-                    PNG, JPG, MP4, PDF up to 10MB
+                    JPG, PNG, WebP, GIF, MP4, WebM, MOV up to 25MB
                   </p>
                   <input
                     type="file"
-                    accept="image/*,video/*,.pdf"
+                    accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
                     multiple={contentType === "Carousel"}
                     onChange={handleFileUpload}
                     className="sr-only"
@@ -500,11 +563,10 @@ export function ContentEditorView({
                     {assets.map((asset, idx) => (
                       <div
                         key={asset.id}
-                        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs ${
-                          idx === activeSlideIndex
-                            ? "border-[#D900FF]/50 bg-[#FBF2FF]"
-                            : "border-[#E5E7EB] bg-white"
-                        }`}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs ${idx === activeSlideIndex
+                          ? "border-[#D900FF]/50 bg-[#FBF2FF]"
+                          : "border-[#E5E7EB] bg-white"
+                          }`}
                       >
                         <button
                           type="button"
@@ -583,11 +645,10 @@ export function ContentEditorView({
                     return (
                       <div
                         key={ver.id}
-                        className={`rounded-2xl border p-4 ${
-                          isCurrent
-                            ? "border-[#D900FF]/40 bg-[#FBF2FF]/40"
-                            : "border-[#E5E7EB] bg-white"
-                        }`}
+                        className={`rounded-2xl border p-4 ${isCurrent
+                          ? "border-[#D900FF]/40 bg-[#FBF2FF]/40"
+                          : "border-[#E5E7EB] bg-white"
+                          }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
@@ -626,6 +687,11 @@ export function ContentEditorView({
                                 ? "Approved"
                                 : "Changes requested"}
                             </span>
+                            {ver.decision.comment && (
+                              <p className="mt-1 text-[#374151]">
+                                {ver.decision.comment}
+                              </p>
+                            )}
                           </div>
                         )}
 
@@ -664,14 +730,14 @@ export function ContentEditorView({
               Live Social Preview
             </span>
             <span className="rounded-full bg-[#FBF2FF] px-3.5 py-1 text-xs font-semibold text-[#111827]">
-              {channel}
+              {channel || "Select channel"}
             </span>
           </div>
 
           <SocialPreviewCard
-            clientName={client?.name ?? "Baurs Travels"}
-            handle={client?.handle ?? "baurstravels"}
-            channel={channel}
+            clientName={client?.name ?? "Client Brand"}
+            handle={client?.handle ?? "clienthandle"}
+            channel={channel || "Instagram"}
             assets={assets}
             captionText={captionText}
             hashtags={hashtags}

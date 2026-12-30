@@ -10,8 +10,8 @@ import { usePortal } from "@/context/PortalContext";
 export default function AdminLoginPage() {
   const router = useRouter();
   const { signInAdmin } = usePortal();
-  const [email, setEmail] = useState("Sonalijayakodi2000@gmail.com");
-  const [password, setPassword] = useState("Admin@12345");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");

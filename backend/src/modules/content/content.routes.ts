@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { ContentStatus, ContentType, SocialChannel } from "@prisma/client";
+import { AuthorType, ContentStatus, ContentType, SocialChannel } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../../config/prisma";
 import { requireAdmin } from "../../middleware/auth.middleware";
@@ -47,6 +47,16 @@ const createVersionSchema = z.object({
   params: z.object({ itemId: z.string().min(1) }),
 });
 
+const createTeamCommentSchema = z.object({
+  body: z.object({
+    versionNumber: z.number().int().positive(),
+    commentText: z.string().trim().min(1).max(2000),
+    slideOrder: z.number().int().positive().optional(),
+  }),
+  query: z.object({}).passthrough(),
+  params: z.object({ itemId: z.string().min(1) }),
+});
+
 contentRouter.get("/", async (req, res, next) => {
   try {
     const campaignId =
@@ -74,9 +84,12 @@ contentRouter.get("/", async (req, res, next) => {
         },
         versions: {
           orderBy: { versionNumber: "desc" },
-          take: 1,
           include: {
+            createdByTeamUser: {
+              select: { id: true, name: true, initials: true },
+            },
             assets: { orderBy: { slideOrder: "asc" } },
+            comments: { orderBy: { createdAt: "asc" } },
             decision: true,
           },
         },
@@ -193,7 +206,8 @@ contentRouter.post(
       const itemId = String(req.params.itemId);
       const { captionText, hashtags, submitForReview, assets } = req.body;
 
-      const updatedItem = await prisma.$transaction(async (tx) => {
+      const updatedItem = await prisma.$transaction(
+        async (tx) => {
         const existing = await tx.contentItem.findUnique({
           where: { id: itemId },
         });
@@ -235,7 +249,9 @@ contentRouter.post(
             },
           },
         });
-      });
+        },
+        { timeout: 15000, maxWait: 10000 }
+      );
 
       res.status(201).json({ success: true, data: { item: updatedItem } });
     } catch (err) {
@@ -276,3 +292,45 @@ contentRouter.post("/:itemId/submit-for-review", async (req, res, next) => {
     next(err);
   }
 });
+
+contentRouter.post(
+  "/:itemId/comments",
+  validate(createTeamCommentSchema),
+  async (req, res, next) => {
+    try {
+      const itemId = String(req.params.itemId);
+      const { versionNumber, commentText, slideOrder } = req.body;
+
+      const version = await prisma.contentVersion.findUnique({
+        where: {
+          contentItemId_versionNumber: {
+            contentItemId: itemId,
+            versionNumber,
+          },
+        },
+      });
+
+      if (!version) {
+        throw new AppError(
+          "Content version not found",
+          404,
+          "VERSION_NOT_FOUND"
+        );
+      }
+
+      const comment = await prisma.reviewComment.create({
+        data: {
+          contentVersionId: version.id,
+          reviewerName: req.admin!.name,
+          authorType: AuthorType.TEAM,
+          commentText,
+          slideOrder,
+        },
+      });
+
+      res.status(201).json({ success: true, data: { comment } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);

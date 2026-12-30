@@ -75,7 +75,8 @@ function ClientItemReviewInner() {
       commentInput,
       selectedSlideForComment === "general"
         ? undefined
-        : selectedSlideForComment
+        : selectedSlideForComment,
+      params.token
     );
     setCommentInput("");
   };
